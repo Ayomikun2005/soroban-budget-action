@@ -35,6 +35,17 @@ CI rebuilds `dist/` and fails if any file in it is changed, added or missing com
 - **Strict TypeScript.** No `any` without a comment saying why.
 - **Dependencies:** check whether an existing `@actions/*` package already does the job before adding one, and say why in the PR.
 
+## Malware scan
+
+Every PR is scanned with ClamAV, dependencies included. `python3 .github/scripts/check_files.py` also rejects what a virus scanner can miss:
+
+- hidden characters that make code read differently from what runs;
+- programs, archives and other binary files. An image or font that belongs here must be listed in `.github/allowed-binaries.txt`;
+- symbolic links, submodules, and editor or agent settings that can run commands when the folder is opened (`.vscode/`, `.cursor/`, `.claude/`, `.mcp.json`);
+- an npm package that does not come from the npm registry under its own name, or any setting in `.npmrc` other than `ignore-scripts=true`. That setting stops dependencies from running code on your computer while they are installed; `npm test` and `npm run` still work.
+
+A passing scan is not proof that a change is safe, so reviewers still read every line, above all changes to `.github/`, scripts and lockfiles.
+
 ## Submitting a PR
 
 - Base your branch on `main`.
