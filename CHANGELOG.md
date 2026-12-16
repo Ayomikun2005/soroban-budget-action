@@ -2,7 +2,7 @@
 
 All notable changes to the Budget Gate GitHub Action. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are exact tags ([releases](https://github.com/BudgetGate/soroban-budget-action/releases)); there is no moving `v0` tag, so pin a version such as `@v0.2.3`. Changes to `examples/` are listed with the release they shipped next to, although examples are not part of the Action's code.
 
-## Unreleased
+## [v0.2.4] - 2026-12-16
 
 ### Fixed
 - `semver` 6.3.2 in the bundled `@actions/cache` and `@actions/tool-cache` (GHSA-rfgr-cjwv-66j6, moderate: slow parsing of crafted version ranges).
