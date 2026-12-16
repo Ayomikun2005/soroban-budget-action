@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the Budget Gate GitHub Action. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are exact tags ([releases](https://github.com/BudgetGate/soroban-budget-action/releases)); there is no moving `v0` tag, so pin a version such as `@v0.2.3`. Changes to `examples/` are listed with the release they shipped next to, although examples are not part of the Action's code.
+All notable changes to the Budget Gate GitHub Action. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are exact tags ([releases](https://github.com/BudgetGate/soroban-budget-action/releases)); there is no moving `v0` tag, so pin a version such as `@v0.2.4`. Changes to `examples/` are listed with the release they shipped next to, although examples are not part of the Action's code.
 
 ## [v0.2.4] - 2026-12-16
 
@@ -46,6 +46,7 @@ All notable changes to the Budget Gate GitHub Action. The format follows [Keep a
 
 First release: runs soroban-budget-core on a fixture or an existing snapshot, decides pass or regression from core's exit code, keeps the baseline in the Actions cache (saved on every default-branch push), posts one PR comment that is updated on each push and replaced by a "latest run failed" note when core errors, and with `history-branch` appends each default-branch snapshot to `history.json` for the dashboard. `binary-version` downloads a checksum-verified core release (Linux x64 only).
 
+[v0.2.4]: https://github.com/BudgetGate/soroban-budget-action/releases/tag/v0.2.4
 [v0.2.3]: https://github.com/BudgetGate/soroban-budget-action/releases/tag/v0.2.3
 [v0.2.2]: https://github.com/BudgetGate/soroban-budget-action/releases/tag/v0.2.2
 [v0.2.1]: https://github.com/BudgetGate/soroban-budget-action/releases/tag/v0.2.1

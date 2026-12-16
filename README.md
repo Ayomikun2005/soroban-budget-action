@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: BudgetGate/soroban-budget-action@v0.2.3
+      - uses: BudgetGate/soroban-budget-action@v0.2.4
         with:
           fixture-path: budget/fixture.json
           binary-version: 0.2.7
