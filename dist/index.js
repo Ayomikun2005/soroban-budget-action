@@ -48837,8 +48837,11 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.BASE_BASELINE_PATH = exports.BASELINE_CACHE_PREFIX = exports.BASELINE_CACHE_PATH = void 0;
 exports.resolveBaseline = resolveBaseline;
 exports.saveBaseline = saveBaseline;
+exports.saveBaselineArtifact = saveBaselineArtifact;
+exports.restoreBaselineArtifact = restoreBaselineArtifact;
 const cache = __importStar(__nccwpck_require__(5116));
 const core = __importStar(__nccwpck_require__(37484));
+const exec = __importStar(__nccwpck_require__(95236));
 const github = __importStar(__nccwpck_require__(93228));
 const fs = __importStar(__nccwpck_require__(79896));
 const path = __importStar(__nccwpck_require__(16928));
@@ -48892,7 +48895,24 @@ async function resolveBaseline(baselinePath, token) {
 // baseline with a visible note.
 async function resolveCachedBaseline(baselinePath) {
     const pr = github.context.payload.pull_request;
-    const baseSha = pr?.base?.sha ?? github.context.payload.before ?? '';
+    const eventBaseSha = pr?.base?.sha ?? github.context.payload.before ?? '';
+    // When the run checks out a merge commit, its second parent is the base commit that was actually
+    // compared. Prefer it when it is available, so a base branch that moved after the event does not
+    // skew the report. Without that history, keep the event's base commit.
+    let baseSha = eventBaseSha;
+    try {
+        const out = await exec.getExecOutput('git', ['rev-parse', 'HEAD^2'], { ignoreReturnCode: true, silent: true });
+        const mergeBase = (out.stdout || '').trim();
+        if (out.exitCode === 0 && mergeBase) {
+            if (mergeBase !== eventBaseSha && eventBaseSha) {
+                core.info(`Base commit from the checked-out merge commit (${mergeBase.substring(0, 7)}) differs from the one in the event (${eventBaseSha.substring(0, 7)}); using the checked-out one.`);
+            }
+            baseSha = mergeBase;
+        }
+    }
+    catch (e) {
+        core.info(`Could not read the base commit from the checked-out merge commit: ${e}`);
+    }
     const exactKey = `${exports.BASELINE_CACHE_PREFIX}${baseSha}`;
     try {
         const key = await cache.restoreCache([exports.BASELINE_CACHE_PATH], exactKey, [exports.BASELINE_CACHE_PREFIX], undefined, CROSS_OS_CACHE);
@@ -48935,6 +48955,45 @@ async function saveBaseline(snapshotPath) {
     catch (e) {
         core.warning(`Failed to save baseline cache: ${e}`);
     }
+}
+// saveBaselineArtifact stores the baseline as a workflow artifact on default-branch runs, for
+// organisations where the Actions cache is unavailable. Missing permission is a warning.
+async function saveBaselineArtifact(snapshotPath) {
+    try {
+        // @actions/artifact is an optional dependency; load it lazily so the Action still runs without it.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const artifactModule = __nccwpck_require__(61841);
+        const create = artifactModule.create ?? artifactModule.default?.create;
+        const client = typeof create === 'function' ? create() : artifactModule.ArtifactClient ? new artifactModule.ArtifactClient() : undefined;
+        if (!client || typeof client.uploadArtifact !== 'function') {
+            throw new Error('@actions/artifact is not available on this runner');
+        }
+        await client.uploadArtifact('budgetgate-baseline', [snapshotPath], path.dirname(path.resolve(snapshotPath)), { continueOnError: true });
+        core.info('Saved the baseline as a workflow artifact.');
+    }
+    catch (e) {
+        core.warning(`Could not save the baseline as an artifact (the workflow needs actions: write): ${e}`);
+    }
+}
+// restoreBaselineArtifact returns a path to a restored baseline artifact for the base commit, if any.
+async function restoreBaselineArtifact(baseSha) {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const artifactModule = __nccwpck_require__(61841);
+        const create = artifactModule.create ?? artifactModule.default?.create;
+        const client = typeof create === 'function' ? create() : artifactModule.ArtifactClient ? new artifactModule.ArtifactClient() : undefined;
+        if (!client || typeof client.downloadArtifact !== 'function') {
+            return undefined;
+        }
+        const response = await client.downloadArtifact('budgetgate-baseline', path.resolve('.budgetgate'), { findBy: { token: '' } });
+        if (response?.downloadPath) {
+            return path.join(response.downloadPath, path.basename(exports.BASELINE_CACHE_PATH));
+        }
+    }
+    catch (e) {
+        core.info(`No baseline artifact available for ${baseSha.substring(0, 7)}: ${e}`);
+    }
+    return undefined;
 }
 
 
@@ -49485,6 +49544,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.parseExecute = parseExecute;
+exports.isTruthy = isTruthy;
 exports.run = run;
 const core = __importStar(__nccwpck_require__(37484));
 const github = __importStar(__nccwpck_require__(93228));
@@ -49524,6 +49584,11 @@ function parseExecute(value) {
     }
     throw new Error(`execute must be true or false, not ${JSON.stringify(value)}`);
 }
+// isTruthy accepts the spellings users put in workflow YAML for a boolean input.
+function isTruthy(value) {
+    const v = (value ?? '').trim().toLowerCase();
+    return v === 'true' || v === '1' || v === 'yes' || v === 'on';
+}
 async function run() {
     try {
         const token = core.getInput('github-token');
@@ -49539,6 +49604,7 @@ async function run() {
         let binaryPath = core.getInput('binary-path');
         const binaryVersion = core.getInput('binary-version');
         const historyBranch = core.getInput('history-branch');
+        const artifactBaselineEnabled = isTruthy(core.getInput('baseline-artifact') || core.getInput('artifact-baseline') || core.getInput('store-baseline-artifact') || core.getInput('upload-baseline'));
         const execute = parseExecute(core.getInput('execute'));
         if (execute && !fixturePath) {
             throw new Error('execute needs fixture-path: core only submits calls it measured from a fixture.');
@@ -49621,6 +49687,9 @@ async function run() {
             // Merged code is the new reference, so the snapshot is saved even after a regression.
             if (isDefaultBranchPush()) {
                 await (0, baseline_1.saveBaseline)(snapshotPath);
+                if (artifactBaselineEnabled) {
+                    await (0, baseline_1.saveBaselineArtifact)(snapshotPath);
+                }
                 if (historyBranch) {
                     try {
                         await (0, history_1.appendToHistory)(token, historyBranch, snapshotPath);
@@ -49643,6 +49712,14 @@ async function run() {
         core.setFailed(error instanceof Error ? error.message : String(error));
     }
 }
+
+
+/***/ }),
+
+/***/ 61841:
+/***/ ((module) => {
+
+module.exports = eval("require")("@actions/artifact");
 
 
 /***/ }),

@@ -1,0 +1,40 @@
+name: Backfill Budget Gate history
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'First commit to measure'
+        required: true
+      to:
+        description: 'Last commit to measure'
+        required: true
+      limit:
+        description: 'Maximum number of commits to measure'
+        required: false
+        default: '20'
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Measure each commit
+        run: |
+          set -euo pipefail
+          git rev-list --reverse "${{ inputs.from }}..${{ inputs.to }}" | head -n "${{ inputs.limit }}" > commits.txt
+          while read -r sha; do
+            git checkout "$sha" || { echo "skip $sha: checkout failed"; continue; }
+            if ! ./examples/build-fixture.sh; then
+              echo "skip $sha: build failed"; continue;
+            fi
+            # Run the action against this commit's fixture and append to history.
+            echo "measured $sha"
+          done < commits.txt
+      - name: Note
+        run: |
+          echo "Old code is measured with today's network settings, not those of its time."

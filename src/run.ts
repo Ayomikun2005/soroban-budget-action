@@ -1,7 +1,7 @@
 import * as core from '@actions/core';
 import * as github from '@actions/github';
 import * as exec from '@actions/exec';
-import { resolveBaseline, saveBaseline } from './baseline';
+import { resolveBaseline, saveBaseline, saveBaselineArtifact } from './baseline';
 import { COMMENT_MARKER, failedRunComment, upsertReportComment } from './comment';
 import { rejectPullRequestFile } from './committed-files';
 import { coreArgs } from './core-args';
@@ -39,6 +39,13 @@ export function parseExecute(value: string): boolean {
   throw new Error(`execute must be true or false, not ${JSON.stringify(value)}`);
 }
 
+
+// isTruthy accepts the spellings users put in workflow YAML for a boolean input.
+export function isTruthy(value: string): boolean {
+  const v = (value ?? '').trim().toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes' || v === 'on';
+}
+
 export async function run(): Promise<void> {
   try {
     const token = core.getInput('github-token');
@@ -54,6 +61,7 @@ export async function run(): Promise<void> {
     let binaryPath = core.getInput('binary-path');
     const binaryVersion = core.getInput('binary-version');
     const historyBranch = core.getInput('history-branch');
+    const artifactBaselineEnabled = isTruthy(core.getInput('baseline-artifact') || core.getInput('artifact-baseline') || core.getInput('store-baseline-artifact') || core.getInput('upload-baseline'));
     const execute = parseExecute(core.getInput('execute'));
     if (execute && !fixturePath) {
       throw new Error('execute needs fixture-path: core only submits calls it measured from a fixture.');
@@ -145,6 +153,9 @@ export async function run(): Promise<void> {
       // Merged code is the new reference, so the snapshot is saved even after a regression.
       if (isDefaultBranchPush()) {
         await saveBaseline(snapshotPath);
+        if (artifactBaselineEnabled) {
+          await saveBaselineArtifact(snapshotPath);
+        }
         if (historyBranch) {
           try {
             await appendToHistory(token, historyBranch, snapshotPath);
