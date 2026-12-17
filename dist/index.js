@@ -48795,7 +48795,7 @@ module.exports = {
 
 /***/ }),
 
-/***/ 79407:
+/***/ 89860:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
 "use strict";
@@ -48834,23 +48834,15 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.HISTORY_LIMIT = exports.HISTORY_FILE = exports.BASE_BASELINE_PATH = exports.BASELINE_CACHE_PREFIX = exports.BASELINE_CACHE_PATH = exports.COMMENT_MARKER = void 0;
-exports.coreAsset = coreAsset;
-exports.verifyChecksum = verifyChecksum;
-exports.failedRunComment = failedRunComment;
-exports.parseExecute = parseExecute;
-exports.run = run;
+exports.BASE_BASELINE_PATH = exports.BASELINE_CACHE_PREFIX = exports.BASELINE_CACHE_PATH = void 0;
+exports.resolveBaseline = resolveBaseline;
+exports.saveBaseline = saveBaseline;
 const cache = __importStar(__nccwpck_require__(5116));
 const core = __importStar(__nccwpck_require__(37484));
 const github = __importStar(__nccwpck_require__(93228));
-const exec = __importStar(__nccwpck_require__(95236));
-const tc = __importStar(__nccwpck_require__(33472));
-const crypto = __importStar(__nccwpck_require__(76982));
 const fs = __importStar(__nccwpck_require__(79896));
-const os = __importStar(__nccwpck_require__(70857));
 const path = __importStar(__nccwpck_require__(16928));
-// Hidden marker that identifies the Budget Gate report comment on a PR.
-exports.COMMENT_MARKER = '<!-- budgetgate-report -->';
+const committed_files_1 = __nccwpck_require__(39679);
 // The Actions cache matches entries by their file paths as well as their key, so the baseline is
 // always saved and restored at this one path. It uses '/' on every OS (Node and core accept it on
 // Windows) so a baseline saved on a Linux runner matches on Windows.
@@ -48859,73 +48851,10 @@ exports.BASELINE_CACHE_PATH = '.budgetgate/baseline.json';
 // never restore entries saved elsewhere. It changes nothing on Linux and macOS.
 const CROSS_OS_CACHE = true;
 exports.BASELINE_CACHE_PREFIX = 'budgetgate-baseline-';
-// Core releases publish one binary per platform and a SHA256SUMS file covering them (core's
-// release.yml). Releases up to v0.2.1 only include budget-core-linux-amd64.
-const CORE_OS = { linux: 'linux', darwin: 'darwin', win32: 'windows' };
-const CORE_ARCH = { x64: 'amd64', arm64: 'arm64' };
-const CORE_RELEASES = 'https://github.com/BudgetGate/soroban-budget-core/releases/download';
-// coreAsset names the core release binary for a runner's os.platform() and os.arch().
-function coreAsset(platform, arch) {
-    const goos = CORE_OS[platform];
-    const goarch = CORE_ARCH[arch];
-    if (!goos || !goarch) {
-        throw new Error(`binary-version has no core binary for ${platform}/${arch}: releases cover Linux, macOS and Windows on x64 and arm64. Build core and pass binary-path instead.`);
-    }
-    return `budget-core-${goos}-${goarch}${goos === 'windows' ? '.exe' : ''}`;
-}
-// verifyChecksum checks a downloaded file against its line in a SHA256SUMS file
-// (`<sha256>  <name>` per line, as written by sha256sum).
-function verifyChecksum(filePath, sums, name) {
-    const line = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((parts) => parts[1] === name);
-    if (!line) {
-        throw new Error(`SHA256SUMS has no entry for ${name}`);
-    }
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-    if (actual !== line[0].toLowerCase()) {
-        throw new Error(`Checksum mismatch for ${name}: expected ${line[0]}, got ${actual}`);
-    }
-}
 // A baseline with no functions: core then reports every function as new.
 const EMPTY_BASELINE = '{"schema_version":"2.0","functions":[]}\n';
 // Where the base commit's copy of a committed baseline file is written on pull requests.
 exports.BASE_BASELINE_PATH = '.budgetgate/base-baseline.json';
-// trackedPath returns the repository-relative path of a file committed in the checkout, or
-// undefined when git does not track it (a file an earlier step wrote) or there is no checkout.
-async function trackedPath(file) {
-    try {
-        const { exitCode, stdout } = await exec.getExecOutput('git', ['ls-files', '--error-unmatch', '--full-name', '--', file], { ignoreReturnCode: true, silent: true });
-        return exitCode === 0 ? stdout.trim().split('\n')[0] : undefined;
-    }
-    catch {
-        return undefined;
-    }
-}
-// fileAtCommit returns a file's contents at a commit, or undefined when it does not exist there.
-async function fileAtCommit(token, filePath, ref) {
-    const octokit = github.getOctokit(token);
-    try {
-        const response = await octokit.rest.repos.getContent({ ...github.context.repo, path: filePath, ref, mediaType: { format: 'raw' } });
-        // With the raw media type a file arrives as a string; a directory still arrives as JSON.
-        const data = response.data;
-        if (typeof data !== 'string') {
-            throw new Error(`${filePath} at ${ref.substring(0, 7)} is not a file`);
-        }
-        return data;
-    }
-    catch (e) {
-        if (isNotFound(e))
-            return undefined;
-        throw e;
-    }
-}
-// rejectPullRequestFile fails when a file that decides the result is committed, since a pull
-// request can then change it: a baseline in --new mode, or the core binary. On other events the
-// code has been merged, so it is trusted.
-async function rejectPullRequestFile(file, what, instead) {
-    if (github.context.payload.pull_request && await trackedPath(file)) {
-        throw new Error(`${what} ${file} is committed in the repository, so a pull request could change it and pass its own check. ${instead}`);
-    }
-}
 // resolveBaseline picks the baseline to compare against: a file at baseline-path if it exists,
 // else the snapshot cached from the base branch, else an empty baseline with a visible note.
 // On a pull request a committed baseline file is read from the base commit, since the pull
@@ -48935,13 +48864,13 @@ async function resolveBaseline(baselinePath, token) {
         return resolveCachedBaseline(baselinePath);
     }
     const pr = github.context.payload.pull_request;
-    const tracked = pr ? await trackedPath(baselinePath) : undefined;
+    const tracked = pr ? await (0, committed_files_1.trackedPath)(baselinePath) : undefined;
     if (!pr || !tracked) {
         core.info(`Using baseline file ${baselinePath}.`);
         return { path: baselinePath };
     }
     const baseSha = pr.base?.sha ?? '';
-    const baseCopy = baseSha ? await fileAtCommit(token, tracked, baseSha) : undefined;
+    const baseCopy = baseSha ? await (0, committed_files_1.fileAtCommit)(token, tracked, baseSha) : undefined;
     if (baseCopy !== undefined) {
         fs.mkdirSync(path.dirname(exports.BASE_BASELINE_PATH), { recursive: true });
         fs.writeFileSync(exports.BASE_BASELINE_PATH, baseCopy);
@@ -49007,6 +48936,56 @@ async function saveBaseline(snapshotPath) {
         core.warning(`Failed to save baseline cache: ${e}`);
     }
 }
+
+
+/***/ }),
+
+/***/ 62246:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.COMMENT_MARKER = void 0;
+exports.upsertReportComment = upsertReportComment;
+exports.failedRunComment = failedRunComment;
+const core = __importStar(__nccwpck_require__(37484));
+const github = __importStar(__nccwpck_require__(93228));
+// Hidden marker that identifies the Budget Gate report comment on a PR.
+exports.COMMENT_MARKER = '<!-- budgetgate-report -->';
 // ownCommentMatcher matches the comments this Action may update. Anyone can post the marker, so a
 // comment counts only when the token's own identity wrote it: the user behind a personal token,
 // or, for the workflow's token (which cannot look itself up), a bot account.
@@ -49052,13 +49031,341 @@ function failedRunComment(exitCode) {
     const runUrl = `${serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${runId}`;
     return `${exports.COMMENT_MARKER}\n### 📊 Soroban Resource Budget Report\n\n![BudgetGate Status](https://img.shields.io/badge/BudgetGate-Run%20Failed-lightgrey)\n\n**The latest run failed:** soroban-budget-core exited with code ${exitCode} and did not produce a report. Any earlier report for this PR is out of date. See the [workflow run](${runUrl}) for the error.\n\n*Generated by BudgetGate*`;
 }
+
+
+/***/ }),
+
+/***/ 39679:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.trackedPath = trackedPath;
+exports.fileAtCommit = fileAtCommit;
+exports.rejectPullRequestFile = rejectPullRequestFile;
+const exec = __importStar(__nccwpck_require__(95236));
+const github = __importStar(__nccwpck_require__(93228));
+const errors_1 = __nccwpck_require__(83916);
+// trackedPath returns the repository-relative path of a file committed in the checkout, or
+// undefined when git does not track it (a file an earlier step wrote) or there is no checkout.
+async function trackedPath(file) {
+    try {
+        const { exitCode, stdout } = await exec.getExecOutput('git', ['ls-files', '--error-unmatch', '--full-name', '--', file], { ignoreReturnCode: true, silent: true });
+        return exitCode === 0 ? stdout.trim().split('\n')[0] : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+// fileAtCommit returns a file's contents at a commit, or undefined when it does not exist there.
+async function fileAtCommit(token, filePath, ref) {
+    const octokit = github.getOctokit(token);
+    try {
+        const response = await octokit.rest.repos.getContent({ ...github.context.repo, path: filePath, ref, mediaType: { format: 'raw' } });
+        // With the raw media type a file arrives as a string; a directory still arrives as JSON.
+        const data = response.data;
+        if (typeof data !== 'string') {
+            throw new Error(`${filePath} at ${ref.substring(0, 7)} is not a file`);
+        }
+        return data;
+    }
+    catch (e) {
+        if ((0, errors_1.isNotFound)(e))
+            return undefined;
+        throw e;
+    }
+}
+// rejectPullRequestFile fails when a file that decides the result is committed, since a pull
+// request can then change it: a baseline in --new mode, or the core binary. On other events the
+// code has been merged, so it is trusted.
+async function rejectPullRequestFile(file, what, instead) {
+    if (github.context.payload.pull_request && await trackedPath(file)) {
+        throw new Error(`${what} ${file} is committed in the repository, so a pull request could change it and pass its own check. ${instead}`);
+    }
+}
+
+
+/***/ }),
+
+/***/ 18780:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+// This file imports nothing, so .github/scripts/core_contract.mjs can load it and check every flag
+// below against a real core release.
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.coreArgs = coreArgs;
+// coreArgs builds core's command line.
+function coreArgs(run) {
+    const args = ['--baseline', run.baselinePath];
+    if (!run.fixturePath) {
+        args.push('--new', run.snapshotPath);
+        return args;
+    }
+    args.push('--fixture', run.fixturePath);
+    if (run.rpcUrl) {
+        args.push('--rpc-url', run.rpcUrl);
+    }
+    // The commit is recorded in the snapshot, so the history shows which commit each measurement is from.
+    args.push('--output-json', run.snapshotPath, '--commit-sha', run.commitSha);
+    // Core signs with the key in BUDGET_GATE_SECRET_KEY, which it inherits from this step's
+    // environment; it is never put on the command line, which the runner logs.
+    if (run.execute) {
+        args.push('--execute');
+    }
+    return args;
+}
+
+
+/***/ }),
+
+/***/ 9636:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.downloadCore = downloadCore;
+const core = __importStar(__nccwpck_require__(37484));
+const exec = __importStar(__nccwpck_require__(95236));
+const tc = __importStar(__nccwpck_require__(33472));
+const fs = __importStar(__nccwpck_require__(79896));
+const os = __importStar(__nccwpck_require__(70857));
+const path = __importStar(__nccwpck_require__(16928));
+const core_release_1 = __nccwpck_require__(28732);
+// downloadCore downloads the runner's binary from a core release, checks it against the release's
+// SHA256SUMS, caches it and returns its path.
+async function downloadCore(binaryVersion) {
+    const asset = (0, core_release_1.coreAsset)(os.platform(), os.arch());
+    core.info(`Downloading soroban-budget-core v${binaryVersion} (${asset})...`);
+    const release = `${core_release_1.CORE_RELEASES}/v${binaryVersion}`;
+    // SHA256SUMS lists every binary in the release, so an older release without this platform's
+    // binary fails here with a clear message instead of a 404.
+    const sums = fs.readFileSync(await tc.downloadTool(`${release}/SHA256SUMS`), 'utf8');
+    if (!sums.split('\n').some((line) => line.trim().split(/\s+/)[1] === asset)) {
+        throw new Error(`soroban-budget-core v${binaryVersion} has no ${asset}: releases up to v0.2.1 only include budget-core-linux-amd64. Use a newer binary-version, a Linux x64 runner, or binary-path.`);
+    }
+    const downloadPath = await tc.downloadTool(`${release}/${asset}`);
+    (0, core_release_1.verifyChecksum)(downloadPath, sums, asset);
+    core.info(`Checksum of ${asset} matches the release's SHA256SUMS.`);
+    const binaryName = asset.endsWith('.exe') ? 'budget-core.exe' : 'budget-core';
+    const cachedPath = await tc.cacheFile(downloadPath, binaryName, 'soroban-budget-core', binaryVersion);
+    const binaryPath = path.join(cachedPath, binaryName);
+    if (os.platform() !== 'win32') {
+        await exec.exec('chmod', ['+x', binaryPath]);
+    }
+    return binaryPath;
+}
+
+
+/***/ }),
+
+/***/ 28732:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.CORE_RELEASES = void 0;
+exports.coreAsset = coreAsset;
+exports.verifyChecksum = verifyChecksum;
+const crypto = __importStar(__nccwpck_require__(76982));
+const fs = __importStar(__nccwpck_require__(79896));
+// Core releases publish one binary per platform and a SHA256SUMS file covering them (core's
+// release.yml). Releases up to v0.2.1 only include budget-core-linux-amd64.
+const CORE_OS = { linux: 'linux', darwin: 'darwin', win32: 'windows' };
+const CORE_ARCH = { x64: 'amd64', arm64: 'arm64' };
+exports.CORE_RELEASES = 'https://github.com/BudgetGate/soroban-budget-core/releases/download';
+// coreAsset names the core release binary for a runner's os.platform() and os.arch().
+function coreAsset(platform, arch) {
+    const goos = CORE_OS[platform];
+    const goarch = CORE_ARCH[arch];
+    if (!goos || !goarch) {
+        throw new Error(`binary-version has no core binary for ${platform}/${arch}: releases cover Linux, macOS and Windows on x64 and arm64. Build core and pass binary-path instead.`);
+    }
+    return `budget-core-${goos}-${goarch}${goos === 'windows' ? '.exe' : ''}`;
+}
+// verifyChecksum checks a downloaded file against its line in a SHA256SUMS file
+// (`<sha256>  <name>` per line, as written by sha256sum).
+function verifyChecksum(filePath, sums, name) {
+    const line = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((parts) => parts[1] === name);
+    if (!line) {
+        throw new Error(`SHA256SUMS has no entry for ${name}`);
+    }
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    if (actual !== line[0].toLowerCase()) {
+        throw new Error(`Checksum mismatch for ${name}: expected ${line[0]}, got ${actual}`);
+    }
+}
+
+
+/***/ }),
+
+/***/ 83916:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.isNotFound = isNotFound;
+// isNotFound is true for a 404 from the GitHub API.
+function isNotFound(e) {
+    return typeof e === 'object' && e !== null && e.status === 404;
+}
+
+
+/***/ }),
+
+/***/ 98155:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.HISTORY_LIMIT = exports.HISTORY_FILE = void 0;
+exports.appendToHistory = appendToHistory;
+const core = __importStar(__nccwpck_require__(37484));
+const github = __importStar(__nccwpck_require__(93228));
+const fs = __importStar(__nccwpck_require__(79896));
+const errors_1 = __nccwpck_require__(83916);
 // The history file the dashboard reads: {"snapshots": [...]} with the oldest snapshot first.
 exports.HISTORY_FILE = 'history.json';
 // Older snapshots are dropped so the file stays small enough to fetch from a browser.
 exports.HISTORY_LIMIT = 200;
-function isNotFound(e) {
-    return typeof e === 'object' && e !== null && e.status === 404;
-}
 // appendToHistory adds the snapshot to HISTORY_FILE on the history branch. A missing branch is
 // created with no parent commit, so it shares no history with the code branches.
 async function appendToHistory(token, branch, snapshotPath) {
@@ -49091,7 +49398,7 @@ async function writeHistory(token, branch, snapshot) {
         await octokit.rest.repos.getBranch({ owner, repo, branch });
     }
     catch (e) {
-        if (!isNotFound(e))
+        if (!(0, errors_1.isNotFound)(e))
             throw e;
         branchExists = false;
     }
@@ -49126,7 +49433,7 @@ async function writeHistory(token, branch, snapshot) {
         fileSha = existing.data.sha;
     }
     catch (e) {
-        if (!isNotFound(e))
+        if (!(0, errors_1.isNotFound)(e))
             throw e;
     }
     snapshots = [...snapshots, snapshot].slice(-exports.HISTORY_LIMIT);
@@ -49134,6 +49441,60 @@ async function writeHistory(token, branch, snapshot) {
     await octokit.rest.repos.createOrUpdateFileContents({ owner, repo, path: exports.HISTORY_FILE, branch, message, content, sha: fileSha });
     core.info(`Added the snapshot to ${exports.HISTORY_FILE} on ${branch} (${snapshots.length} snapshots).`);
 }
+
+
+/***/ }),
+
+/***/ 79786:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.parseExecute = parseExecute;
+exports.run = run;
+const core = __importStar(__nccwpck_require__(37484));
+const github = __importStar(__nccwpck_require__(93228));
+const exec = __importStar(__nccwpck_require__(95236));
+const baseline_1 = __nccwpck_require__(89860);
+const comment_1 = __nccwpck_require__(62246);
+const committed_files_1 = __nccwpck_require__(39679);
+const core_args_1 = __nccwpck_require__(18780);
+const core_binary_1 = __nccwpck_require__(9636);
+const history_1 = __nccwpck_require__(98155);
 // writeSummary adds text to the job summary. A failure to write it is a warning.
 async function writeSummary(text) {
     try {
@@ -49183,37 +49544,20 @@ async function run() {
             throw new Error('execute needs fixture-path: core only submits calls it measured from a fixture.');
         }
         // Download binary if version is specified
-        const downloadCore = Boolean(binaryVersion && !binaryPath);
-        if (downloadCore) {
-            const asset = coreAsset(os.platform(), os.arch());
-            core.info(`Downloading soroban-budget-core v${binaryVersion} (${asset})...`);
-            const release = `${CORE_RELEASES}/v${binaryVersion}`;
-            // SHA256SUMS lists every binary in the release, so an older release without this platform's
-            // binary fails here with a clear message instead of a 404.
-            const sums = fs.readFileSync(await tc.downloadTool(`${release}/SHA256SUMS`), 'utf8');
-            if (!sums.split('\n').some((line) => line.trim().split(/\s+/)[1] === asset)) {
-                throw new Error(`soroban-budget-core v${binaryVersion} has no ${asset}: releases up to v0.2.1 only include budget-core-linux-amd64. Use a newer binary-version, a Linux x64 runner, or binary-path.`);
-            }
-            const downloadPath = await tc.downloadTool(`${release}/${asset}`);
-            verifyChecksum(downloadPath, sums, asset);
-            core.info(`Checksum of ${asset} matches the release's SHA256SUMS.`);
-            const binaryName = asset.endsWith('.exe') ? 'budget-core.exe' : 'budget-core';
-            const cachedPath = await tc.cacheFile(downloadPath, binaryName, 'soroban-budget-core', binaryVersion);
-            binaryPath = path.join(cachedPath, binaryName);
-            if (os.platform() !== 'win32') {
-                await exec.exec('chmod', ['+x', binaryPath]);
-            }
+        const useRelease = Boolean(binaryVersion && !binaryPath);
+        if (useRelease) {
+            binaryPath = await (0, core_binary_1.downloadCore)(binaryVersion);
         }
         else if (!binaryPath) {
             binaryPath = './budget-core';
         }
-        if (!downloadCore) {
-            await rejectPullRequestFile(binaryPath, 'The core binary', 'Use binary-version, or build core in an earlier step without committing it.');
+        if (!useRelease) {
+            await (0, committed_files_1.rejectPullRequestFile)(binaryPath, 'The core binary', 'Use binary-version, or build core in an earlier step without committing it.');
         }
         if (!fixturePath) {
-            await rejectPullRequestFile(newPath || 'new.json', 'The new snapshot', 'Write it in an earlier step without committing it, or use fixture-path.');
+            await (0, committed_files_1.rejectPullRequestFile)(newPath || 'new.json', 'The new snapshot', 'Write it in an earlier step without committing it, or use fixture-path.');
         }
-        const baseline = await resolveBaseline(baselinePath, token);
+        const baseline = await (0, baseline_1.resolveBaseline)(baselinePath, token);
         core.info(`Running Soroban Budget Guard Core against ${baseline.path}`);
         let output = '';
         let errorOutput = '';
@@ -49228,26 +49572,8 @@ async function run() {
         };
         options.ignoreReturnCode = true;
         // The snapshot core compares against the baseline; it becomes the next baseline on the default branch.
-        let snapshotPath;
-        const args = ['--baseline', baseline.path];
-        if (fixturePath) {
-            args.push('--fixture', fixturePath);
-            if (rpcUrl) {
-                args.push('--rpc-url', rpcUrl);
-            }
-            snapshotPath = 'new.json';
-            // Recorded in the snapshot, so the history shows which commit each measurement is from.
-            args.push('--output-json', snapshotPath, '--commit-sha', github.context.sha);
-            // Core signs with the key in BUDGET_GATE_SECRET_KEY, which it inherits from this step's
-            // environment; it is never put on the command line, which the runner logs.
-            if (execute) {
-                args.push('--execute');
-            }
-        }
-        else {
-            snapshotPath = newPath || 'new.json';
-            args.push('--new', snapshotPath);
-        }
+        const snapshotPath = fixturePath ? 'new.json' : newPath || 'new.json';
+        const args = (0, core_args_1.coreArgs)({ baselinePath: baseline.path, snapshotPath, fixturePath, rpcUrl, commitSha: github.context.sha, execute });
         const exitCode = await exec.exec(binaryPath, args, options);
         // Core exits 0 when nothing regressed, 1 on a regression, and 2 when it could not compare
         // (bad input, RPC failure, ...). Only its exit code decides; the report text is not parsed.
@@ -49256,9 +49582,9 @@ async function run() {
             const detail = errorOutput.trim() || 'no error output';
             core.setFailed(`soroban-budget-core failed with exit code ${exitCode}: ${detail}`);
             // The same note as the comment, never core's stderr: it can contain the RPC URL.
-            await writeSummary(failedRunComment(exitCode));
+            await writeSummary((0, comment_1.failedRunComment)(exitCode));
             try {
-                await upsertReportComment(token, failedRunComment(exitCode));
+                await (0, comment_1.upsertReportComment)(token, (0, comment_1.failedRunComment)(exitCode));
             }
             catch (e) {
                 core.warning(`Could not update the PR comment: ${e}`);
@@ -49276,7 +49602,7 @@ async function run() {
             ? `https://img.shields.io/badge/BudgetGate-${failedBadge}-red`
             : 'https://img.shields.io/badge/BudgetGate-Passing-success';
         const note = baseline.note ? `${baseline.note}\n\n` : '';
-        const report = `${exports.COMMENT_MARKER}\n### 📊 Soroban Resource Budget Report\n\n![BudgetGate Status](${badgeUrl})\n\n${note}${output}\n\n*Generated by BudgetGate*`;
+        const report = `${comment_1.COMMENT_MARKER}\n### 📊 Soroban Resource Budget Report\n\n![BudgetGate Status](${badgeUrl})\n\n${note}${output}\n\n*Generated by BudgetGate*`;
         // The job summary shows the report on every run, including where a comment cannot be posted.
         await writeSummary(report);
         // Post the markdown table to the PR
@@ -49284,7 +49610,7 @@ async function run() {
             // A pull request from a fork gets a read-only token, so the comment fails there. That must
             // not fail the check: the result is decided by core's exit code below.
             try {
-                await upsertReportComment(token, report);
+                await (0, comment_1.upsertReportComment)(token, report);
             }
             catch (e) {
                 core.warning(`Could not post the report as a PR comment (pull requests from forks get a read-only token); it is in the job summary. ${e}`);
@@ -49294,13 +49620,13 @@ async function run() {
             core.info('Not running in a Pull Request context. Skipping comment generation.');
             // Merged code is the new reference, so the snapshot is saved even after a regression.
             if (isDefaultBranchPush()) {
-                await saveBaseline(snapshotPath);
+                await (0, baseline_1.saveBaseline)(snapshotPath);
                 if (historyBranch) {
                     try {
-                        await appendToHistory(token, historyBranch, snapshotPath);
+                        await (0, history_1.appendToHistory)(token, historyBranch, snapshotPath);
                     }
                     catch (e) {
-                        core.warning(`Could not add the snapshot to ${exports.HISTORY_FILE} on ${historyBranch}: ${e}`);
+                        core.warning(`Could not add the snapshot to ${history_1.HISTORY_FILE} on ${historyBranch}: ${e}`);
                     }
                 }
             }
@@ -49316,9 +49642,6 @@ async function run() {
         // Anything thrown must fail the step; a non-Error value would otherwise end the run green.
         core.setFailed(error instanceof Error ? error.message : String(error));
     }
-}
-if (require.main === require.cache[eval('__filename')]) {
-    run();
 }
 
 
@@ -102947,12 +103270,20 @@ module.exports = /*#__PURE__*/JSON.parse('{"name":"@actions/cache","version":"5.
 /******/ 	})();
 /******/ 	
 /************************************************************************/
-/******/ 	
-/******/ 	// startup
-/******/ 	// Load entry module and return exports
-/******/ 	// This entry module is referenced by other modules so it can't be inlined
-/******/ 	var __webpack_exports__ = __nccwpck_require__(79407);
-/******/ 	module.exports = __webpack_exports__;
-/******/ 	
+var __webpack_exports__ = {};
+// This entry need to be wrapped in an IIFE because it need to be in strict mode.
+(() => {
+"use strict";
+var exports = __webpack_exports__;
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+const run_1 = __nccwpck_require__(79786);
+if (require.main === require.cache[eval('__filename')]) {
+    (0, run_1.run)();
+}
+
+})();
+
+module.exports = __webpack_exports__;
 /******/ })()
 ;
