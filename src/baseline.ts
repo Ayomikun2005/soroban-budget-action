@@ -73,7 +73,7 @@ async function resolveCachedBaseline(baselinePath: string): Promise<Baseline> {
   // skew the report. Without that history, keep the event's base commit.
   let baseSha = eventBaseSha;
   try {
-    const out = await exec.getExecOutput('git', ['rev-parse', 'HEAD^2'], { ignoreReturnCode: true, silent: true });
+    const out = await exec.getExecOutput('git', ['rev-parse', 'HEAD^1'], { ignoreReturnCode: true, silent: true });
     const mergeBase = (out.stdout || '').trim();
     if (out.exitCode === 0 && mergeBase) {
       if (mergeBase !== eventBaseSha && eventBaseSha) {
@@ -128,41 +128,3 @@ export async function saveBaseline(snapshotPath: string): Promise<void> {
   }
 }
 
-// saveBaselineArtifact stores the baseline as a workflow artifact on default-branch runs, for
-// organisations where the Actions cache is unavailable. Missing permission is a warning.
-export async function saveBaselineArtifact(snapshotPath: string): Promise<void> {
-  try {
-    // @actions/artifact is an optional dependency; load it lazily so the Action still runs without it.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const artifactModule = require('@actions/artifact');
-    const create = artifactModule.create ?? artifactModule.default?.create;
-    const client = typeof create === 'function' ? create() : artifactModule.ArtifactClient ? new artifactModule.ArtifactClient() : undefined;
-    if (!client || typeof client.uploadArtifact !== 'function') {
-      throw new Error('@actions/artifact is not available on this runner');
-    }
-    await client.uploadArtifact('budgetgate-baseline', [snapshotPath], path.dirname(path.resolve(snapshotPath)), { continueOnError: true });
-    core.info('Saved the baseline as a workflow artifact.');
-  } catch (e) {
-    core.warning(`Could not save the baseline as an artifact (the workflow needs actions: write): ${e}`);
-  }
-}
-
-// restoreBaselineArtifact returns a path to a restored baseline artifact for the base commit, if any.
-export async function restoreBaselineArtifact(baseSha: string): Promise<string | undefined> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const artifactModule = require('@actions/artifact');
-    const create = artifactModule.create ?? artifactModule.default?.create;
-    const client = typeof create === 'function' ? create() : artifactModule.ArtifactClient ? new artifactModule.ArtifactClient() : undefined;
-    if (!client || typeof client.downloadArtifact !== 'function') {
-      return undefined;
-    }
-    const response = await client.downloadArtifact('budgetgate-baseline', path.resolve('.budgetgate'), { findBy: { token: '' } });
-    if (response?.downloadPath) {
-      return path.join(response.downloadPath, path.basename(BASELINE_CACHE_PATH));
-    }
-  } catch (e) {
-    core.info(`No baseline artifact available for ${baseSha.substring(0, 7)}: ${e}`);
-  }
-  return undefined;
-}

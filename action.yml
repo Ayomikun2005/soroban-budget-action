@@ -33,10 +33,6 @@ inputs:
   history-branch:
     description: 'Branch to keep history.json on (e.g. budgetgate-history). Each default-branch push appends its snapshot; needs contents: write. Off when empty'
     required: false
-  baseline-artifact:
-    description: 'true to also store the baseline as a workflow artifact on default-branch runs, for when the Actions cache is unavailable'
-    required: false
-    default: 'false'
 
 outputs:
   regression_detected:

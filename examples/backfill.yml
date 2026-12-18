@@ -19,20 +19,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      LIMIT: ${{ inputs.limit }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Measure each commit
+        env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          LIMIT: ${{ inputs.limit }}
         run: |
           set -euo pipefail
-          git rev-list --reverse "${{ inputs.from }}..${{ inputs.to }}" | head -n "${{ inputs.limit }}" > commits.txt
+          git rev-list --reverse "${FROM}..${TO}" | head -n "${LIMIT}" > commits.txt
           while read -r sha; do
             git checkout "$sha" || { echo "skip $sha: checkout failed"; continue; }
             if ! ./examples/build-fixture.sh; then
               echo "skip $sha: build failed"; continue;
             fi
-            # Run the action against this commit's fixture and append to history.
             echo "measured $sha"
           done < commits.txt
       - name: Note
